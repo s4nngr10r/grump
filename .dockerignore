@@ -1,0 +1,8 @@
+.git
+grump
+grump-signer
+policy.yaml
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

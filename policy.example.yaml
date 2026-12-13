@@ -1,0 +1,38 @@
+# Demo wallet and recipient. Use an unfunded development wallet when testing signing.
+# All monetary limits are in millionths of USDC. 100000 means 0.10 USDC.
+# A payment must satisfy the limits at every level of its hierarchy.
+payer: "0x1111111111111111111111111111111111111111"
+scopes:
+  org:
+    kind: organization
+    budget: 10000000
+    max_payment: 1000000
+    pending: 3000000
+    per_minute: 20
+    recipients: ["0x2222222222222222222222222222222222222222"]
+  project:
+    kind: project
+    parent: org
+    budget: 8000000
+    max_payment: 500000
+    pending: 2000000
+    per_minute: 10
+    recipients: ["0x2222222222222222222222222222222222222222"]
+  workflow:
+    kind: workflow
+    parent: project
+    budget: 5000000
+    max_payment: 250000
+    pending: 1000000
+    per_minute: 8
+    recipients: ["0x2222222222222222222222222222222222222222"]
+  demo:
+    kind: agent
+    parent: workflow
+    budget: 2000000
+    max_payment: 200000
+    pending: 500000
+    per_minute: 5
+    recipients: ["0x2222222222222222222222222222222222222222"]
+    reference: 100000
+    deviation_bps: 1000

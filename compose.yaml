@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: grump
+      POSTGRES_PASSWORD: grump-local
+      POSTGRES_DB: grump
+    volumes:
+      - ledger:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  grump:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: postgres://grump:grump-local@db/grump?sslmode=disable
+      GRUMP_LISTEN: 0.0.0.0:8080
+      GRUMP_AGENTS: '{"demo":"${GRUMP_DEMO_TOKEN:-local-demo-agent-token}"}'
+      GRUMP_OPERATOR: ${GRUMP_OPERATOR:-local-demo-operator-token}
+      GRUMP_SIGNER_URL: ${GRUMP_SIGNER_URL:-}
+      GRUMP_SIGNER_TOKEN: ${GRUMP_SIGNER_TOKEN:-}
+      GRUMP_RPC_URL: ${GRUMP_RPC_URL:-}
+    configs:
+      - source: local-policy
+        target: /etc/grump/policy.yaml
+    command: ["serve", "/etc/grump/policy.yaml"]
+
+configs:
+  local-policy:
+    file: ${GRUMP_POLICY_FILE:-./policy.example.yaml}
+
+volumes:
+  ledger:
