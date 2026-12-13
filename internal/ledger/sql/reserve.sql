@@ -1,5 +1,5 @@
 -- VOLATILE statements take fresh READ COMMITTED snapshots after the ledger lock.
-CREATE FUNCTION grump_reserve_batch(requests jsonb)
+CREATE OR REPLACE FUNCTION grump_reserve_batch(requests jsonb)
 RETURNS TABLE (ordinal integer,state text,reason text,now_seconds bigint,existing jsonb,active_version text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -82,6 +82,13 @@ BEGIN
   END IF;
   IF cardinality(request.scopes) IS DISTINCT FROM 4 OR cardinality(request.denials) IS DISTINCT FROM 4 THEN
    RAISE EXCEPTION 'grump reservation requires four scopes';
+  END IF;
+
+  -- Existing keys have already returned. Count all new durable decisions, including denials.
+  IF NOT grump_take_quota(request.agent,'reserve',
+    greatest(30,(active.document->'scopes'->request.agent->>'PerMinute')::bigint),decision_time) THEN
+   RETURN QUERY SELECT request.ordinal,'throttled','',0::bigint,NULL::jsonb,'';
+   CONTINUE;
   END IF;
 
   decision := '';

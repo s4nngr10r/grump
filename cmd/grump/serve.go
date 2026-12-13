@@ -18,6 +18,7 @@ import (
 	_ "github.com/lib/pq"
 	"gopkg.in/yaml.v3"
 
+	"grump/internal/credential"
 	"grump/internal/httpapi"
 	"grump/internal/ledger"
 	"grump/internal/x402"
@@ -67,10 +68,6 @@ func serve(path string) error {
 	db.SetMaxIdleConns(12)
 	boot, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	store, err := ledger.Open(boot, db, policy)
-	if err != nil {
-		return err
-	}
 	var agents map[string]string
 	if err = json.Unmarshal([]byte(os.Getenv("GRUMP_AGENTS")), &agents); err != nil {
 		return errors.New("GRUMP_AGENTS must map agent scope names to bearer credentials")
@@ -83,14 +80,29 @@ func serve(path string) error {
 			}
 		}
 	}
-	api := httpapi.API{Store: store, Agents: agents, Operator: os.Getenv("GRUMP_OPERATOR"), Chain: x402.RPC{URL: rpcURL}}
-	if signerURL != "" {
-		key := os.Getenv("GRUMP_SIGNER_TOKEN")
-		if len(key) < 16 {
-			return errors.New("GRUMP_SIGNER_TOKEN must be at least 16 characters")
-		}
-		api.Signer = x402.RemoteSigner{URL: signerURL, Token: key}
+	operator := os.Getenv("GRUMP_OPERATOR")
+	signer, err := configuredSigner(signerURL, os.Getenv("GRUMP_SIGNER_TOKEN"), rpcURL, operator, agents)
+	if err != nil {
+		return err
 	}
+	if signer != nil {
+		var privileged bool
+		err := db.QueryRowContext(boot, `SELECT EXISTS (SELECT FROM pg_roles WHERE
+			(rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR
+			 rolname IN ('pg_execute_server_program','pg_read_server_files','pg_write_server_files'))
+			AND pg_has_role(current_user, oid, 'MEMBER'))`).Scan(&privileged)
+		if err != nil {
+			return err
+		}
+		if privileged {
+			return errors.New("signing requires a non-administrative database role")
+		}
+	}
+	store, err := ledger.Open(boot, db, policy)
+	if err != nil {
+		return err
+	}
+	api := httpapi.API{Store: store, Agents: agents, Operator: operator, Signer: signer, Chain: x402.RPC{URL: rpcURL}}
 	newServer := func(addr string, handler http.Handler) *http.Server {
 		return &http.Server{Addr: addr, Handler: http.TimeoutHandler(handler, 35*time.Second, "request timed out"),
 			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second}
@@ -147,4 +159,22 @@ func serve(path string) error {
 		result = errors.Join(result, server.Shutdown(shutdown))
 	}
 	return result
+}
+
+func configuredSigner(url, key, rpc, operator string, agents map[string]string) (ledger.Signer, error) {
+	if url == "" {
+		return nil, nil
+	}
+	if rpc == "" {
+		return nil, errors.New("signing requires GRUMP_RPC_URL")
+	}
+	if !credential.Private(key) || !credential.Private(operator) || key == operator {
+		return nil, errors.New("signing requires distinct private signer and operator credentials")
+	}
+	for _, agent := range agents {
+		if !credential.Private(agent) || agent == key {
+			return nil, errors.New("signing requires private agent credentials distinct from the signer")
+		}
+	}
+	return x402.RemoteSigner{URL: url, Token: key}, nil
 }

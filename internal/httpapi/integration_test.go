@@ -136,6 +136,11 @@ func TestIntegrationHTTP(t *testing.T) {
 		t.Fatalf("invalid body affected payment or signer: state=%s calls=%d err=%v", unchanged.State, calls.Load(), err)
 	}
 	first := request("POST", path+"/sign", tokenA, "", nil, 200).Header().Get("PAYMENT-SIGNATURE")
+	api.Chain = testutil.MockChain(t, p.ValidAfter, p.ValidBefore, p.Amount, p.Nonce, "pending")
+	pending := request("POST", path+"/reconcile", tokenA, "", map[string]string{}, 200)
+	if err := json.Unmarshal(pending.Body.Bytes(), &p); err != nil || p.State != "signed" {
+		t.Fatal(p.State, err)
+	}
 	second := request("POST", path+"/sign", tokenA, "", nil, 200).Header().Get("PAYMENT-SIGNATURE")
 	if first == "" || second != first || calls.Load() != 1 {
 		t.Fatal("sign response was not idempotent")

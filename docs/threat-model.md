@@ -4,7 +4,7 @@
 
 grump controls payment authority for one dedicated wallet and one PostgreSQL ledger. Agents, sellers, and facilitators can submit untrusted inputs. grump trusts the operator, gateway, database, private signer, and configured Base RPC provider.
 
-Give each agent its own bearer credential. Keep the signer, wallet key, database, and operator credentials outside the agent's reach. Anyone who can sign through another path can bypass grump's budget. Use the separate operator listener when agents should have no route to operator endpoints. The default Compose setup uses public demo credentials and is intended for local use.
+Give each agent its own bearer credential. Keep the signer, wallet key, database, and operator credentials outside the agent's reach. Anyone who can sign through another path can bypass grump's budget. Use the separate operator listener when agents should have no route to operator endpoints. The default Compose setup uses public credentials for the local ledger-only demo. Signer-enabled startup requires private, distinct credentials, a non-administrative database role and a configured Base RPC. Follow the [signing deployment guide](operator-guide.md#enable-signing-with-compose).
 
 ## What happens when something goes wrong
 

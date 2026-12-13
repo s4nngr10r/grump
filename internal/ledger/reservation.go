@@ -49,6 +49,8 @@ func (s *Store) Reserve(ctx context.Context, agent, key string, intent x402.Inte
 			var prior Payment
 			err := json.Unmarshal(result.existing, &prior)
 			return prior, err
+		case "throttled":
+			return Payment{}, ErrRateLimit
 		case "conflict":
 			return Payment{}, ErrConflict
 		case "refresh":

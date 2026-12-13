@@ -14,6 +14,8 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+
+	"grump/internal/credential"
 )
 
 type Local func(context.Context, Authorization) (string, error)
@@ -37,7 +39,7 @@ func LocalSigner(keyHex string) (Local, string, error) {
 }
 
 func SignerHandler(payer, key string, sign Local) (http.Handler, error) {
-	if !ValidAddress(payer) || len(key) < 16 || sign == nil {
+	if !ValidAddress(payer) || !credential.Private(key) || sign == nil {
 		return nil, ErrInput
 	}
 	mux := http.NewServeMux()

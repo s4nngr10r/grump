@@ -50,11 +50,11 @@ Keep the `demo` agent name for this walkthrough. To configure different agents, 
 
 The agent sends the seller’s x402 quote to grump. grump applies the policy and reserves the amount in PostgreSQL. A private signer authorizes the reserved amount for the specified recipient. The agent retries the seller request with that authorization, and grump checks finalized Base evidence before it settles the payment or releases an expired hold.
 
-See the [operator and API guide](docs/operator-guide.md) to connect a signer, configure Base RPC, or run without Compose. The [threat model](docs/threat-model.md) explains what the wallet and deployment must enforce.
+See the [operator and API guide](docs/operator-guide.md) for the signer-enabled Compose overlay, Base RPC settings and native startup. The [threat model](docs/threat-model.md) explains what the wallet and deployment must enforce.
 
 ## Development
 
-Use Go 1.25 or later. Set `GRUMP_TEST_DSN` to a disposable PostgreSQL database where your test user can create schemas.
+Use Go 1.26.12 or a newer patched release. Set `GRUMP_TEST_DSN` to a disposable PostgreSQL database where your test user can create schemas.
 
 ```sh
 go test -race ./...

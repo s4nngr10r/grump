@@ -101,7 +101,7 @@ Set `GRUMP_DEV_SIGNER_KEY` to an unfunded development wallet’s 32-byte hex key
 
 ## Run without Compose
 
-Build with Go 1.25 or later and copy [`policy.example.yaml`](../policy.example.yaml) to `policy.yaml`.
+Build with Go 1.26.12 or a newer patched release and copy [`policy.example.yaml`](../policy.example.yaml) to `policy.yaml`.
 
 ```sh
 go build -o grump ./cmd/grump
@@ -116,3 +116,21 @@ go build -o grump ./cmd/grump
 | `GRUMP_OPERATOR_LISTEN` | Optional separate operator listener. It must bind to a loopback IP. When set, the agent listener exposes only agent routes and health. |
 
 Start the service with `./grump serve policy.yaml`. Use random credentials and keep the API on loopback or behind HTTPS. The CLI uses `GRUMP_URL` to find the API and `GRUMP_TOKEN` or `GRUMP_OPERATOR` for authentication. Run `./grump help` to see the commands.
+
+### Enable signing with Compose
+
+For a new wallet and ledger, use both Compose files. Configure a private signer, a trusted Base RPC and a policy matching the signer's payer. Set `GRUMP_DB_ADMIN_PASSWORD`, `GRUMP_DB_APP_PASSWORD`, `GRUMP_DEMO_TOKEN`, `GRUMP_OPERATOR` and `GRUMP_SIGNER_TOKEN` to separately generated random secrets. The Compose agent token must be JSON-string safe, for example hex. Set `GRUMP_SIGNER_URL`, `GRUMP_RPC_URL` and `GRUMP_POLICY_FILE`, and start the services.
+
+```sh
+docker compose -f compose.yaml -f compose.signing.yaml up -d --build --wait
+```
+
+On an empty database, the overlay creates the gateway login with permission to create and own ledger objects in the application schema. It has no cluster administration privileges. The gateway rejects administrative PostgreSQL roles, public demo API credentials, reused signer credentials and missing RPC configuration when signing is enabled. Keep the signer reachable only from the gateway.
+
+**Existing ledgers.** Stop all gateway replicas before upgrading. Keep the same database, volume and payer. PostgreSQL init scripts only run on an empty data directory. On an existing demo database, rotate the bootstrap administrator's password in PostgreSQL, provision the private `grump_gateway` login, grant it USAGE and CREATE on the ledger schema, and transfer ownership of the grump tables and functions to it. Identity sequences transfer with their owning table. Changing an environment variable alone does not rotate a stored database password. On first startup the gateway installs the request limits in a transaction. Compare exposure, policy and open payments with their pre-upgrade values before enabling the signer.
+
+### Request limits
+
+An agent can create up to the greater of 30 or its configured `per_minute` new decisions in a one-minute admission window. Accepted and denied requests both count. Previously recorded idempotency keys still return their original result or a conflict. The spending policy's rolling limits still apply to accepted reservations. An HTTP 429 creates no payment or audit event for the throttled reservation. Retry later with the same key.
+
+Manual reconciliation allows 12 checks per agent and 120 across the ledger per one-minute window, with up to four concurrent calls. A fifth slot is dedicated to automatic recovery. Overlapping checks on the same payment and excess manual requests return HTTP 429. Use GET to poll payment state while waiting, then retry reconciliation with the same transaction hash. The quotas and slots are shared across replicas. A crashed caller's slot expires after 90 seconds.

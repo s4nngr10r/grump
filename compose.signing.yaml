@@ -1,0 +1,16 @@
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${GRUMP_DB_ADMIN_PASSWORD:?set a private database administrator password}
+      GRUMP_DB_APP_PASSWORD: ${GRUMP_DB_APP_PASSWORD:?set a separate gateway database password}
+    volumes:
+      - ./deploy/init-gateway-role.sh:/docker-entrypoint-initdb.d/10-grump-gateway.sh:ro
+  grump:
+    environment:
+      DATABASE_URL: postgres://grump_gateway@db/grump?sslmode=disable
+      PGPASSWORD: ${GRUMP_DB_APP_PASSWORD:?set a separate gateway database password}
+      GRUMP_AGENTS: '{"demo":"${GRUMP_DEMO_TOKEN:?set a private agent token}"}'
+      GRUMP_OPERATOR: ${GRUMP_OPERATOR:?set a private operator token}
+      GRUMP_SIGNER_URL: ${GRUMP_SIGNER_URL:?set the signer URL}
+      GRUMP_SIGNER_TOKEN: ${GRUMP_SIGNER_TOKEN:?set a distinct signer token}
+      GRUMP_RPC_URL: ${GRUMP_RPC_URL:?set the Base RPC URL}

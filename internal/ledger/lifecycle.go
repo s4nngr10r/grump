@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"grump/internal/x402"
 )
@@ -37,6 +38,13 @@ func (s *Store) Sign(ctx context.Context, agent, id string, signer Signer) (Paym
 			return ErrState
 		}
 		switch p.State {
+		case "unknown":
+			// Older ledgers may have demoted a signed payment during reconciliation.
+			if p.signature == "" || !p.authorization(s.policy.Payer).Verify(p.signature) {
+				return ErrState
+			}
+			p.State, p.Reason = "signed", ""
+			return s.transition(ctx, tx, p, agent)
 		case "signed":
 			return nil
 		case "reserved":
@@ -134,7 +142,17 @@ func (s *Store) Reconcile(ctx context.Context, agent, id, hash string, chain x40
 	default:
 		return p, ErrState
 	}
-	evidence, err := chain.Outcome(ctx, p.authorization(s.policy.Payer), hash)
+	var lease sql.NullTime
+	if err := s.db.QueryRowContext(ctx, "SELECT grump_claim_rpc($1,$2)", id, agent).Scan(&lease); err != nil {
+		return p, err
+	}
+	if !lease.Valid {
+		return p, ErrRateLimit
+	}
+	defer s.releaseRPC(id, lease.Time)
+	call, cancel := context.WithTimeout(ctx, 32*time.Second)
+	defer cancel()
+	evidence, err := chain.Outcome(call, p.authorization(s.policy.Payer), hash)
 	if err != nil {
 		return p, err
 	}
@@ -153,7 +171,7 @@ func (s *Store) applyOutcome(ctx context.Context, p Payment, actor, hash string,
 		if p.State == "settled" || p.State == "expired" {
 			return nil
 		}
-		if state == "unknown" && p.State == "reserved" {
+		if state == "unknown" && p.State != "unknown" {
 			return nil
 		}
 		if p.State == state && p.Reason == reason {

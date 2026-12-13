@@ -16,10 +16,14 @@ var schema string
 //go:embed sql/reserve.sql
 var reserveQuery string
 
+//go:embed sql/request_limits.sql
+var requestLimits string
+
 var (
-	ErrConflict = errors.New("idempotency key already used for a different intent")
-	ErrState    = errors.New("operation unavailable in current state")
-	ErrInput    = errors.New("invalid input")
+	ErrRateLimit = errors.New("request limit reached")
+	ErrConflict  = errors.New("idempotency key already used for a different intent")
+	ErrState     = errors.New("operation unavailable in current state")
+	ErrInput     = errors.New("invalid input")
 )
 
 type Store struct {
@@ -41,7 +45,7 @@ func Open(ctx context.Context, db *sql.DB, policy Policy) (*Store, error) {
 			return err
 		}
 		if !initialized {
-			if _, err := tx.ExecContext(ctx, schema+reserveQuery); err != nil {
+			if _, err := tx.ExecContext(ctx, schema); err != nil {
 				return err
 			}
 			raw, err := json.Marshal(policy)
@@ -53,6 +57,17 @@ func Open(ctx context.Context, db *sql.DB, policy Policy) (*Store, error) {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO grump_policy(singleton,version,document) VALUES(true,$1,$2)`, version, string(raw)); err != nil {
+				return err
+			}
+		}
+
+		// Install the tables and replacement procedure atomically for new and existing ledgers.
+		var limitsInstalled bool
+		if err := tx.QueryRowContext(ctx, "SELECT to_regclass('grump_request_quota') IS NOT NULL").Scan(&limitsInstalled); err != nil {
+			return err
+		}
+		if !limitsInstalled {
+			if _, err := tx.ExecContext(ctx, requestLimits+reserveQuery); err != nil {
 				return err
 			}
 		}

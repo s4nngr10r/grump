@@ -230,6 +230,8 @@ func apiError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ledger.ErrInput), errors.Is(err, x402.ErrInput):
 		writeJSON(w, 400, map[string]string{"error": "invalid_input"})
+	case errors.Is(err, ledger.ErrRateLimit):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
 	case errors.Is(err, ledger.ErrConflict):
 		writeJSON(w, 409, map[string]string{"error": "idempotency_conflict"})
 	case errors.Is(err, ledger.ErrState):
