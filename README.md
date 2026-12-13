@@ -19,15 +19,13 @@ docker compose up -d --build --wait
 curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8080/health
 ```
 
-Reserve 0.10 USDC against the demo budget using the included x402 quote.
+Check the demo agent's available budget.
 
 ```sh
-docker compose exec -T -e GRUMP_TOKEN=local-demo-agent-token grump \
-  grump reserve demo-1 /dev/stdin < demo/payment-required.txt
 docker compose exec -T grump grump exposure demo
 ```
 
-The payment shows `"state":"reserved"` and `"amount":100000`. The demo agent’s exposure shows `"reserved":100000` and `"available":1900000`. Run the same reservation again with `demo-1` to get the same payment ID without placing another hold. The demo reserves against a local ledger and moves no funds.
+On a fresh ledger, `available` is `2000000` (2 USDC) and `reserved` is zero.
 
 Use `docker compose down` to stop grump and keep the ledger. If startup fails, check `docker compose logs grump db`.
 
