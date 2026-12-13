@@ -137,6 +137,7 @@ func serve(path string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go store.RunVelocityCleanup(ctx)
 	if rpcURL != "" {
 		go store.RunReconciler(ctx, api.Chain)
 	}

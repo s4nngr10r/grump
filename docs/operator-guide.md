@@ -25,7 +25,9 @@ Daily budgets count settled transfers by the UTC date of their finalized Base bl
 
 Start with an empty PostgreSQL database and your YAML policy. grump creates the schema and stores the policy on first startup. Later starts reuse the ledger and its saved limits. Keep the payer and scope hierarchy in the YAML in sync with the ledger.
 
-To change limits, fetch `GET /v1/policy`, edit the `policy` object, and send it back with its `version` to `PUT /v1/policy`. The response gives the new version. A concurrent edit returns HTTP 409.
+To change limits, fetch `GET /v1/policy`, edit the `policy` object, and send it back with its `version` to `PUT /v1/policy`. The response gives the new version. A concurrent edit returns HTTP 409. Use the JSON field names from GET (for example, `MaxPayment` and `PerMinute`). The bootstrap YAML uses `max_payment` and `per_minute`.
+
+New ledgers and policy updates support up to 4 MiB of compact policy JSON. PUT allows additional space for the version envelope. Use compact JSON for large requests. Oversized requests return HTTP 413. Existing policies above 4 MiB can still be fetched, resubmitted, and edited within their current size.
 
 Updates preserve the payer, hierarchy, and existing holds. Lowering a limit below current exposure blocks new reservations. A policy change blocks signing and replay of earlier reservations. Their holds stay active until reconciled.
 
@@ -39,6 +41,14 @@ merchants:
 ```
 
 The recipient must also appear in the scope's `recipients` list. Rules match the exact hostname on the default HTTPS port. Apply rules at each scope that needs a tighter merchant restriction. A domain rule checks the quoted URL and cannot prove that the merchant controls the wallet or delivers the service.
+
+### Rolling counter retention
+
+The gateway prunes expired one-minute counters in batches of up to 4,096 rows, including in ledger-only mode. Payment and audit records have separate tables. On a large existing ledger, build the cleanup index before restarting the gateway to avoid delaying startup.
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS grump_velocity_second ON grump_velocity(second);
+```
 
 ### Reservations and state
 

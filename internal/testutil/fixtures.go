@@ -42,6 +42,9 @@ func DB(t testing.TB) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("GRUMP_TEST_DSN")
 	if dsn == "" {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal("GRUMP_TEST_DSN is required in GitHub Actions")
+		}
 		t.Skip("GRUMP_TEST_DSN not set")
 	}
 	u, err := url.Parse(dsn)

@@ -1,11 +1,13 @@
 package ledger
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -18,29 +20,33 @@ var (
 	identifier = regexp.MustCompile("^[a-zA-Z0-9._-]{1,80}$")
 )
 
+const MaxPolicyBytes = 4 << 20
+
+var ErrPolicyTooLarge = errors.New("policy exceeds size limit")
+
 type Policy struct {
 	Payer  string           `json:"payer" yaml:"payer"`
 	Scopes map[string]Scope `json:"scopes" yaml:"scopes"`
 }
 
 type Scope struct {
-	BudgetPeriod string     `json:",omitempty" yaml:"budget_period"`
-	Merchants    []Merchant `json:",omitempty" yaml:"merchants"`
-	Kind         string     `yaml:"kind"`
-	Parent       string     `yaml:"parent"`
-	Budget       int64      `yaml:"budget"`
-	MaxPayment   int64      `yaml:"max_payment"`
-	Pending      int64      `yaml:"pending"`
-	PerMinute    int64      `yaml:"per_minute"`
-	Recipients   []string   `yaml:"recipients"`
-	Reference    int64      `yaml:"reference"`
-	DeviationBPS int64      `yaml:"deviation_bps"`
+	BudgetPeriod string     `json:"BudgetPeriod,omitempty" yaml:"budget_period"`
+	Merchants    []Merchant `json:"Merchants,omitempty" yaml:"merchants"`
+	Kind         string     `json:"Kind" yaml:"kind"`
+	Parent       string     `json:"Parent" yaml:"parent"`
+	Budget       int64      `json:"Budget" yaml:"budget"`
+	MaxPayment   int64      `json:"MaxPayment" yaml:"max_payment"`
+	Pending      int64      `json:"Pending" yaml:"pending"`
+	PerMinute    int64      `json:"PerMinute" yaml:"per_minute"`
+	Recipients   []string   `json:"Recipients" yaml:"recipients"`
+	Reference    int64      `json:"Reference" yaml:"reference"`
+	DeviationBPS int64      `json:"DeviationBPS" yaml:"deviation_bps"`
 }
 
 type Merchant struct {
-	Domain     string `yaml:"domain"`
-	Recipient  string `yaml:"recipient"`
-	MaxPayment int64  `yaml:"max_payment"`
+	Domain     string `json:"Domain" yaml:"domain"`
+	Recipient  string `json:"Recipient" yaml:"recipient"`
+	MaxPayment int64  `json:"MaxPayment" yaml:"max_payment"`
 }
 
 var domainName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$`)
@@ -180,12 +186,34 @@ func (s *Store) UpdatePolicy(ctx context.Context, expected string, policy Policy
 		if current == version {
 			return nil
 		}
+		if len(raw) > MaxPolicyBytes {
+			// Older releases allowed arbitrarily large bootstrap policies. Permit edits
+			// that fit the existing document, including reducing it in stages.
+			var stored []byte
+			if err := tx.QueryRowContext(ctx, "SELECT document FROM grump_policy").Scan(&stored); err != nil {
+				return err
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, stored); err != nil {
+				return err
+			}
+			if len(raw) > compact.Len() {
+				return ErrPolicyTooLarge
+			}
+		}
 		if err := persistPolicy(ctx, tx, version, raw); err != nil {
 			return err
 		}
 		return s.event(ctx, tx, nil, "operator", "policy_updated", current)
 	})
 	return version, err
+}
+
+// PolicyRequestLimit leaves room for the version envelope and encoder newline.
+func (s *Store) PolicyRequestLimit(ctx context.Context) (int64, error) {
+	var limit int64
+	err := s.db.QueryRowContext(ctx, "SELECT greatest($1, octet_length(document::text))::bigint + 1024 FROM grump_policy", MaxPolicyBytes).Scan(&limit)
+	return limit, err
 }
 
 func (s *Store) Policy(ctx context.Context) (Policy, string, error) {

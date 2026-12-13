@@ -59,6 +59,6 @@ go test -race ./...
 go test -count=1 -v ./internal/httpapi -run '^TestIntegrationHTTP$'
 ```
 
-The integration test follows an x402 quote through reservation, signing, and simulated Base settlement. Database-backed tests skip when `GRUMP_TEST_DSN` is unset.
+The integration test follows an x402 quote through reservation, signing, and simulated Base settlement. GitHub Actions runs `go vet` and the race suite with PostgreSQL 17 on pull requests and pushes to main. Local runs skip database-backed tests when `GRUMP_TEST_DSN` is unset.
 
 [MIT License](LICENSE)

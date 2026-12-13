@@ -2,6 +2,8 @@ package ledger
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -171,5 +173,85 @@ func TestStoreKeepsVelocityAcrossRestarts(t *testing.T) {
 	}
 	if got := reserve(t, s, "a0", "allowed", testutil.Quote(1)); got.State != "reserved" {
 		t.Fatal(got)
+	}
+}
+
+func TestVelocityCleanupKeepsLiveBuckets(t *testing.T) {
+	db := testutil.DB(t)
+	config := policy(1, 10)
+	scope := config.Scopes["org"]
+	scope.PerMinute = 1
+	config.Scopes["org"] = scope
+	s := open(t, db, config)
+	if got := reserve(t, s, "a0", "held", testutil.Quote(1)); got.State != "reserved" {
+		t.Fatal(got)
+	}
+	if _, err := db.Exec("INSERT INTO grump_velocity SELECT 'org', -i, 1 FROM generate_series(1, $1::integer) i", velocityBatch+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int64{velocityBatch, 1, 0} {
+		n, err := s.pruneVelocity(t.Context())
+		if err != nil || n != want {
+			t.Fatalf("pruned %d, want %d: %v", n, want, err)
+		}
+	}
+	if got := reserve(t, s, "a0", "blocked", testutil.Quote(1)); got.Reason != "velocity_exceeded" {
+		t.Fatal(got)
+	}
+}
+
+func TestPolicyJSONCompatibility(t *testing.T) {
+	// Pre-existing policy JSON, including field order used by policy version digests.
+	const stored = `{"payer":"wallet","scopes":{"org":{"BudgetPeriod":"daily","Merchants":[{"Domain":"seller.example","Recipient":"recipient","MaxPayment":2}],"Kind":"organization","Parent":"","Budget":10,"MaxPayment":4,"Pending":6,"PerMinute":3,"Recipients":["recipient"],"Reference":2,"DeviationBPS":100}}}`
+	var policy Policy
+	if err := json.Unmarshal([]byte(stored), &policy); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(policy)
+	if err != nil || string(got) != stored {
+		t.Fatalf("policy contract changed: %s (%v)", got, err)
+	}
+}
+
+func TestLegacyOversizedPolicy(t *testing.T) {
+	db := testutil.DB(t)
+	config := policy(1, 10)
+	old := policy(1, 10)
+	scope := old.Scopes["org"]
+	for len(scope.Recipients) < 95000 {
+		scope.Recipients = append(scope.Recipients, testutil.Recipient)
+	}
+	old.Scopes["org"] = scope
+	if _, err := Open(t.Context(), db, old); !errors.Is(err, ErrPolicyTooLarge) {
+		t.Fatalf("oversized bootstrap: %v", err)
+	}
+
+	s := open(t, db, config)
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := digest(raw)
+	if err := s.write(t.Context(), func(tx *sql.Tx) error { return persistPolicy(t.Context(), tx, version, raw) }); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, db, config)
+	limit, err := s.PolicyRequestLimit(t.Context())
+	if err != nil || limit < int64(len(raw)+100) {
+		t.Fatalf("legacy request limit %d for %d bytes: %v", limit, len(raw), err)
+	}
+	if v, err := s.UpdatePolicy(t.Context(), version, old); err != nil || v != version {
+		t.Fatal(v, err)
+	}
+	scope.Recipients = scope.Recipients[:len(scope.Recipients)-1]
+	old.Scopes["org"] = scope
+	next, err := s.UpdatePolicy(t.Context(), version, old)
+	if err != nil || next == version {
+		t.Fatal(next, err)
+	}
+	scope.Recipients = append(scope.Recipients, testutil.Recipient)
+	old.Scopes["org"] = scope
+	if _, err := s.UpdatePolicy(t.Context(), next, old); !errors.Is(err, ErrPolicyTooLarge) {
+		t.Fatalf("oversized growth: %v", err)
 	}
 }

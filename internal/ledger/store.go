@@ -52,6 +52,9 @@ func Open(ctx context.Context, db *sql.DB, policy Policy) (*Store, error) {
 			if err != nil {
 				return err
 			}
+			if len(raw) > MaxPolicyBytes {
+				return ErrPolicyTooLarge
+			}
 			version := digest(raw)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO grump_policy_version(version,document) VALUES($1,$2)`, version, string(raw)); err != nil {
 				return err
@@ -70,6 +73,10 @@ func Open(ctx context.Context, db *sql.DB, policy Policy) (*Store, error) {
 			if _, err := tx.ExecContext(ctx, requestLimits+reserveQuery); err != nil {
 				return err
 			}
+		}
+
+		if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS grump_velocity_second ON grump_velocity(second)"); err != nil {
+			return err
 		}
 
 		var current []byte

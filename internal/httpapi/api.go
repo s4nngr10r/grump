@@ -15,6 +15,8 @@ import (
 	"grump/internal/x402"
 )
 
+const smallBodyLimit = 64 << 10
+
 type API struct {
 	Store    *ledger.Store
 	Signer   ledger.Signer
@@ -61,7 +63,7 @@ func (a API) handlers(combined bool) (agent, operator *http.ServeMux, err error)
 			Challenge string `json:"payment_required"`
 			Choice    int    `json:"choice"`
 		}
-		if !readJSON(w, r, &body) {
+		if !readJSON(w, r, &body, smallBodyLimit) {
 			return
 		}
 		i, err := x402.DecodeChallenge(body.Challenge, body.Choice)
@@ -110,7 +112,7 @@ func (a API) handlers(combined bool) (agent, operator *http.ServeMux, err error)
 		var body struct {
 			Hash string `json:"transaction"`
 		}
-		if !readJSON(w, r, &body) {
+		if !readJSON(w, r, &body, smallBodyLimit) {
 			return
 		}
 		p, err := a.Store.Reconcile(r.Context(), agent, r.PathValue("id"), body.Hash, a.Chain)
@@ -124,7 +126,7 @@ func (a API) handlers(combined bool) (agent, operator *http.ServeMux, err error)
 		var body struct {
 			Paused *bool `json:"paused"`
 		}
-		if !readJSON(w, r, &body) {
+		if !readJSON(w, r, &body, smallBodyLimit) {
 			return
 		}
 		if body.Paused == nil {
@@ -176,7 +178,12 @@ func (a API) handlers(combined bool) (agent, operator *http.ServeMux, err error)
 			Version string        `json:"version"`
 			Policy  ledger.Policy `json:"policy"`
 		}
-		if !readJSON(w, r, &body) {
+		limit, err := a.Store.PolicyRequestLimit(r.Context())
+		if err != nil {
+			apiError(w, err)
+			return
+		}
+		if !readJSON(w, r, &body, limit) {
 			return
 		}
 		version, err := a.Store.UpdatePolicy(r.Context(), body.Version, body.Policy)
@@ -216,20 +223,36 @@ func (a API) operator(f http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func readJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
-	d.DisallowUnknownFields()
-	if d.Decode(target) != nil || d.Decode(new(any)) != io.EOF {
-		apiError(w, ledger.ErrInput)
+func readJSON(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	if r.ContentLength > limit {
+		apiError(w, &http.MaxBytesError{Limit: limit})
 		return false
 	}
-	return true
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	d.DisallowUnknownFields()
+	err := d.Decode(target)
+	if err == nil {
+		err = d.Decode(new(any))
+		if err == io.EOF {
+			return true
+		}
+	}
+	var oversized *http.MaxBytesError
+	if errors.As(err, &oversized) {
+		apiError(w, err)
+	} else {
+		apiError(w, ledger.ErrInput)
+	}
+	return false
 }
 
 func apiError(w http.ResponseWriter, err error) {
+	var oversized *http.MaxBytesError
 	switch {
 	case errors.Is(err, ledger.ErrInput), errors.Is(err, x402.ErrInput):
 		writeJSON(w, 400, map[string]string{"error": "invalid_input"})
+	case errors.Is(err, ledger.ErrPolicyTooLarge), errors.As(err, &oversized):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "payload_too_large"})
 	case errors.Is(err, ledger.ErrRateLimit):
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
 	case errors.Is(err, ledger.ErrConflict):
