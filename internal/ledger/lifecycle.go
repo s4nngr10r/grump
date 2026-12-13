@@ -126,6 +126,41 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, p Payment, actor str
 	return s.event(ctx, tx, p.ID, actor, p.State, p.Reason)
 }
 
+const expiryBatch = 16
+
+func (s *Store) expireUnsigned(ctx context.Context) (int, error) {
+	var due []Payment
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		// Sign moves a reservation to unknown under this same lock before contacting the signer.
+		rows, err := tx.QueryContext(ctx, "SELECT "+columns+` FROM grump_payment
+ WHERE state='reserved' AND valid_before <= floor(extract(epoch FROM statement_timestamp()))::bigint
+ ORDER BY reconcile_after,id LIMIT $1`, expiryBatch)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			p, err := scan(rows)
+			if err != nil {
+				return err
+			}
+			due = append(due, p)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		for _, p := range due {
+			p.State, p.Reason = "expired", "unsigned_expired"
+			if err := s.transition(ctx, tx, p, "reconciler"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return len(due), err
+}
+
 // Reconcile trusts only finalized Base evidence obtained by the configured RPC.
 func (s *Store) Reconcile(ctx context.Context, agent, id, hash string, chain x402.RPC) (Payment, error) {
 	if hash != "" && !x402.ValidHash(hash) {

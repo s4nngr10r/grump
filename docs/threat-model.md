@@ -12,7 +12,7 @@ Give each agent its own bearer credential. Keep the signer, wallet key, database
 
 **Signing is interrupted.** grump records the signing attempt before contacting the signer. If the response is lost, the money stays reserved while the outcome is uncertain. A pause blocks new signing through grump. An authorization already in circulation can still execute until it expires or its nonce is used.
 
-**A seller claims it was paid.** grump requires finalized Base evidence before it records spend or releases an expired hold. An unavailable RPC or missing evidence can leave money reserved. The authorization fixes the recipient, amount, validity window, and nonce. It does not prove delivery or bind the seller URL, so send the signed header only to the intended seller and keep it out of redirects and logs.
+**A seller claims it was paid.** grump requires finalized Base evidence before it records spend or releases a hold for which signing was attempted. A reservation still in the pre-signing state can expire against the database clock. An unavailable RPC or missing evidence can leave money reserved. The authorization fixes the recipient, amount, validity window, and nonce. It does not prove delivery or bind the seller URL, so send the signed header only to the intended seller and keep it out of redirects and logs.
 
 ## Recovery
 

@@ -183,3 +183,110 @@ func TestReconcilerFindsFinalizedTransfer(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestUnsignedExpiryAfterRestart(t *testing.T) {
+	db := testutil.DB(t)
+	cfg := policy(1, 5)
+	s := open(t, db, cfg)
+	abandoned := reserve(t, s, "a0", "abandoned", testutil.Quote(4))
+	live := reserve(t, s, "a0", "live", testutil.Quote(1))
+	if _, err := db.Exec("UPDATE grump_payment SET valid_after=1,valid_before=2 WHERE id=$1", abandoned.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := open(t, db, cfg)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); restarted.RunCleanup(ctx) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		p, err := s.Get(t.Context(), "a0", abandoned.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.State == "expired" && p.Reason == "unsigned_expired" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("startup cleanup left payment in %s", p.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, err := s.expireUnsigned(t.Context()); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	if got, err := s.Get(t.Context(), "a0", live.ID); err != nil || got.State != "reserved" {
+		t.Fatal(got, err)
+	}
+	for id := range cfg.Scopes {
+		e, err := s.Exposure(t.Context(), id)
+		if err != nil || e.Reserved != "1" || e.Available != "4" || e.Settled != "0" {
+			t.Fatal(id, e, err)
+		}
+	}
+	var events int
+	if err := db.QueryRow("SELECT count(*) FROM grump_event WHERE payment=$1 AND state='expired'", abandoned.ID).Scan(&events); err != nil || events != 1 {
+		t.Fatal(events, err)
+	}
+	never := signFunc(func(context.Context, x402.Authorization) (string, error) {
+		t.Error("expired reservation reached signer")
+		return "", nil
+	})
+	if _, _, err := s.Sign(t.Context(), "a0", abandoned.ID, never); !errors.Is(err, ErrState) {
+		t.Fatal(err)
+	}
+	if p := reserve(t, s, "a0", "reuse", testutil.Quote(4)); p.State != "reserved" {
+		t.Fatal(p)
+	}
+}
+
+func TestUnsignedExpiryDuringSigning(t *testing.T) {
+	db := testutil.DB(t)
+	s := open(t, db, policy(1, 5))
+	quote := testutil.Quote(5)
+	quote.Requirement.MaxTimeoutSeconds = 3
+	p := reserve(t, s, "a0", "signing", quote)
+	entered := make(chan struct{})
+	release, finish := context.WithCancel(t.Context())
+	defer finish()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := s.Sign(t.Context(), "a0", p.ID, signFunc(func(_ context.Context, a x402.Authorization) (string, error) {
+			close(entered)
+			<-release.Done()
+			return testutil.Signature(a), nil
+		}))
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("signer was never called: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for signer")
+	}
+	if _, err := db.ExecContext(t.Context(), "SELECT pg_sleep(greatest(0,$1::bigint-extract(epoch FROM clock_timestamp())))", p.ValidBefore); err != nil {
+		t.Fatal(err)
+	}
+	other := open(t, db, policy(1, 5))
+	for _, state := range []string{"unknown", "signed"} {
+		if n, err := other.expireUnsigned(t.Context()); err != nil || n != 0 {
+			t.Fatal(n, err)
+		}
+		got, err := other.Get(t.Context(), "a0", p.ID)
+		if err != nil || got.State != state {
+			t.Fatal(got, err)
+		}
+		e, err := other.Exposure(t.Context(), "org")
+		if err != nil || e.Reserved != "5" {
+			t.Fatal(e, err)
+		}
+		if state == "unknown" {
+			finish()
+			if err := <-done; !errors.Is(err, ErrState) {
+				t.Fatal(err)
+			}
+		}
+	}
+}

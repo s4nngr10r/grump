@@ -27,13 +27,18 @@ func (s *Store) pruneVelocity(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-func (s *Store) RunVelocityCleanup(ctx context.Context) {
+func (s *Store) RunCleanup(ctx context.Context) {
 	for ctx.Err() == nil {
+		expired, expiryErr := s.expireUnsigned(ctx)
+		if expiryErr != nil && ctx.Err() == nil {
+			log.Printf("unsigned expiry failed (%T)", expiryErr)
+		}
 		n, err := s.pruneVelocity(ctx)
 		delay := time.Minute
 		if err != nil && ctx.Err() == nil {
 			log.Printf("velocity cleanup failed (%T)", err)
-		} else if n == velocityBatch {
+		}
+		if (expiryErr == nil && expired == expiryBatch) || (err == nil && n == velocityBatch) {
 			delay = 250 * time.Millisecond
 		}
 		select {

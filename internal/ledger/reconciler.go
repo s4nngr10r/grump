@@ -42,7 +42,7 @@ func (s *Store) reconcileNext(ctx context.Context, chain x402.RPC) (bool, error)
 	}
 	defer tx.Rollback()
 	p, err := scan(tx.QueryRowContext(ctx, `UPDATE grump_payment p SET reconcile_after=clock_timestamp()+interval '2 minutes'
- WHERE id=(SELECT id FROM grump_payment WHERE state IN ('reserved','unknown','signed')
+ WHERE id=(SELECT id FROM grump_payment WHERE state IN ('unknown','signed')
   AND NOT EXISTS (SELECT 1 FROM grump_rpc_slot r WHERE r.payment=grump_payment.id AND r.lease_until>clock_timestamp())
   AND reconcile_after<=clock_timestamp() AND valid_before<=extract(epoch FROM clock_timestamp())
   ORDER BY reconcile_after,id LIMIT 1 FOR UPDATE SKIP LOCKED)

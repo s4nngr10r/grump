@@ -19,7 +19,7 @@ Start with [`policy.example.yaml`](../policy.example.yaml). Each agent belongs t
 
 Amounts are written in millionths of USDC. A `max_payment` of `100000` allows payments of up to 0.10 USDC. Reference prices are fixed per scope, so use them when a scope covers purchases with similar prices.
 
-Daily budgets count settled transfers by the UTC date of their finalized Base block. Pending reservations carry across midnight until reconciled. Cumulative scopes count all settled transfers.
+Daily budgets count settled transfers by the UTC date of their finalized Base block. Pending holds carry across midnight until settlement or expiry. Cumulative scopes count all settled transfers.
 
 ### Initialize or change policy
 
@@ -29,7 +29,7 @@ To change limits, fetch `GET /v1/policy`, edit the `policy` object, and send it 
 
 New ledgers and policy updates support up to 4 MiB of compact policy JSON. PUT allows additional space for the version envelope. Use compact JSON for large requests. Oversized requests return HTTP 413. Existing policies above 4 MiB can still be fetched, resubmitted, and edited within their current size.
 
-Updates preserve the payer, hierarchy, and existing holds. Lowering a limit below current exposure blocks new reservations. A policy change blocks signing and replay of earlier reservations. Their holds stay active until reconciled.
+Updates preserve the payer, hierarchy, and existing holds. Lowering a limit below current exposure blocks new reservations. A policy change blocks signing and replay of earlier reservations. Their holds stay active until settlement or expiry.
 
 ### Merchant rules
 
@@ -64,7 +64,9 @@ Available funds subtract settled spend and open holds. A pause persists and bloc
 | `unknown` | Holds exposure, including after a signer crash or uncertain settlement. |
 | `signed` | Holds exposure and persists a single authorization for idempotent replay while available. |
 | `settled` | Records spend and removes the hold after finalized chain evidence. |
-| `expired` | Releases the hold after finalized nonce evidence proves the authorization can no longer execute. |
+| `expired` | Releases a never-signed reservation after its deadline, or a signing attempt after finalized nonce evidence proves it can no longer execute. |
+
+The gateway checks for expired, unclaimed reservations at startup and once a minute while running, even without RPC. It records `unsigned_expired` and restores the reserved amount at every scope. If signing has started, the hold requires finalized chain evidence.
 
 Use one stable `Idempotency-Key` per purchase and agent. A different intent under the same key returns HTTP 409. A rejected request keeps its original outcome. A fresh key starts a separate purchase and can create an additional charge.
 
@@ -101,7 +103,7 @@ Set `GRUMP_SIGNER_URL` and `GRUMP_SIGNER_TOKEN` to connect a trusted HTTP signer
 
 Set `GRUMP_RPC_URL` to a trusted Base RPC that supports finalized blocks, EIP-1898 block-hash calls, and historical `eth_getLogs`. This starts the reconciliation worker. A supplied transaction hash lets grump check the finalized receipt sooner.
 
-After the authorization window closes, the worker can release the hold if a finalized block proves the nonce was unused. For a used nonce, it searches the validity window and verifies a matching finalized receipt. RPC failures and missing evidence keep the hold in place. [Threat model](threat-model.md) · [USDC authorization contract](https://github.com/circlefin/stablecoin-evm/blob/master/contracts/v2/EIP3009.sol)
+For a payment that reached the signing stage, the worker can release the hold after the authorization window closes if a finalized block proves the nonce was unused. For a used nonce, it searches the validity window and verifies a matching finalized receipt. RPC failures and missing evidence keep the hold in place. [Threat model](threat-model.md) · [USDC authorization contract](https://github.com/circlefin/stablecoin-evm/blob/master/contracts/v2/EIP3009.sol)
 
 ### Reference signer
 

@@ -46,7 +46,7 @@ Keep the `demo` agent name for this walkthrough. To configure different agents, 
 
 ## How a payment works
 
-The agent sends the seller’s x402 quote to grump. grump applies the policy and reserves the amount in PostgreSQL. A private signer authorizes the reserved amount for the specified recipient. The agent retries the seller request with that authorization, and grump checks finalized Base evidence before it settles the payment or releases an expired hold.
+The agent sends the seller’s x402 quote to grump. grump applies the policy and reserves the amount in PostgreSQL. A private signer authorizes the reserved amount for the specified recipient. The agent retries the seller request with that authorization, and grump checks finalized Base evidence before it settles the payment or releases a hold after signing was attempted. Unclaimed reservations expire locally, including in the quickstart.
 
 See the [operator and API guide](docs/operator-guide.md) for the signer-enabled Compose overlay, Base RPC settings and native startup. The [threat model](docs/threat-model.md) explains what the wallet and deployment must enforce.
 
